@@ -4443,7 +4443,22 @@
                 : "Loading…";
             }
           } else {
-            if (status) status.textContent = pending.length + " to categorise";
+            if (status) {
+              // Sum the parsed amounts so the user sees how much is still waiting
+              // to be filed. Expenses and income are totalled separately — adding
+              // them together would be meaningless — and only amounts we actually
+              // parsed (it.amount) count; a card showing "—" contributes nothing.
+              var sumExp = 0, sumInc = 0;
+              pending.forEach(function (p) {
+                var a = parseFloat(p.amount);
+                if (!isFinite(a)) return;
+                if (p.suggested_type === "income") sumInc += a; else sumExp += a;
+              });
+              var parts = [pending.length + " to categorise"];
+              if (sumExp > 0) parts.push(money(sumExp) + (sumInc > 0 ? " expense" : " total"));
+              if (sumInc > 0) parts.push(money(sumInc) + " income");
+              status.textContent = parts.join(" · ");
+            }
             list.innerHTML = pending.map(itemHtml).join("");
           }
           updateBadge();
