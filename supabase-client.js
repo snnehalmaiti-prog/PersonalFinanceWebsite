@@ -473,15 +473,71 @@
     });
   }
 
+  // PostgREST caps each response at the project's max-rows setting (commonly
+  // 1000). A plain GET therefore returns only the first page, and since our
+  // heaviest query (expense_records) is ordered txn_date.desc, the rows that
+  // fall off the end are the OLDEST — so a user with more than one page of
+  // history silently lost their earliest years (e.g. 2025) from the cash-flow
+  // chart. dbSelect now pages through with the Range request header and the
+  // Content-Range response header until every row has been fetched, so callers
+  // always get the complete set regardless of how much history exists.
+  var SELECT_PAGE_SIZE = 1000;
+
   // query: extra PostgREST params, e.g. "select=*&order=sort_order.asc"
   function dbSelect(table, query) {
     return getValidToken().then(function (token) {
       if (!token) return null;
       var uid = getUserId();
       if (!uid) return null;
-      var q = "user_id=eq." + uid + (query ? "&" + query : "&select=*");
-      return dbRequest("GET", table + "?" + q, null, token);
+      var path = table + "?user_id=eq." + uid + (query ? "&" + query : "&select=*");
+      return dbSelectPaged(path, token, 0, []);
     });
+  }
+
+  // One page of a paginated select, concatenated onto `acc`. Advances using the
+  // server's own Content-Range ("start-end/total"), which adapts automatically
+  // to whatever per-request cap the server enforces. Stops when the server
+  // reports it has served the last row, or — if Content-Range is absent (e.g. a
+  // mocked response in tests) — when a page comes back shorter than requested.
+  function dbSelectPaged(path, token, from, acc) {
+    var to = from + SELECT_PAGE_SIZE - 1;
+    var headers = Object.assign({}, authHeaders(token), {
+      "Range-Unit": "items",
+      "Range": from + "-" + to,
+      // count=exact makes PostgREST report the grand total in Content-Range so
+      // we know exactly when to stop paging.
+      "Prefer": "count=exact"
+    });
+    return fetch(SUPABASE_URL + "/rest/v1/" + path, { method: "GET", headers: headers })
+      .then(function (r) {
+        // Defensive: real Responses always carry headers, but a mocked fetch
+        // (tests) may not — fall back to length-based paging when absent.
+        var contentRange = (r.headers && r.headers.get) ? r.headers.get("Content-Range") : null; // e.g. "0-999/4213"
+        if (r.status === 204) return acc;
+        return r.json().then(function (data) {
+          if (data && data.code && data.message) throw new Error(data.message);
+          var rows = Array.isArray(data) ? data : [];
+          var all = acc.concat(rows);
+          var m = contentRange && /(\d+)-(\d+)\/(\d+|\*)/.exec(contentRange);
+          if (m) {
+            var end = parseInt(m[2], 10);
+            var total = m[3] === "*" ? NaN : parseInt(m[3], 10);
+            // More rows remain only when the server both knows the total and has
+            // not yet reached it, and this page was non-empty (guards against a
+            // never-advancing loop if end/total are inconsistent).
+            if (!isNaN(total) && end + 1 < total && rows.length) {
+              return dbSelectPaged(path, token, end + 1, all);
+            }
+            return all;
+          }
+          // No Content-Range header: fall back to length-based paging. A full
+          // page implies there may be more; a short (or empty) page is the end.
+          if (rows.length >= SELECT_PAGE_SIZE) {
+            return dbSelectPaged(path, token, from + rows.length, all);
+          }
+          return all;
+        });
+      });
   }
 
   function dbInsert(table, row) {
