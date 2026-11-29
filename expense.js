@@ -704,8 +704,13 @@
         if (!vAmt || vAmt <= 0) { scan.badAmount++; continue; }
         scan.byType[vType]++;
         var vAcctName = iAcct >= 0 ? String(vrow[iAcct] || "").trim() : "";
-        if (vType !== "income" && vAcctName && !findByName(state.accounts, vAcctName)) {
-          scan.missingAccts[vAcctName] = (scan.missingAccts[vAcctName] || 0) + 1;
+        // The importer REQUIRES a resolvable account on every non-income row
+        // (expense.js import path), even when the Account cell/column is blank.
+        // Validation must apply the same rule, or a file with no Account column
+        // reports "All rows look valid" and then fails every row on import.
+        if (vType !== "income" && !findByName(state.accounts, vAcctName)) {
+          var acctKey = vAcctName || "(no account specified)";
+          scan.missingAccts[acctKey] = (scan.missingAccts[acctKey] || 0) + 1;
         }
         var vCatName = iCat >= 0 ? String(vrow[iCat] || "").trim() : "";
         var vCat = vCatName ? findByName(state.categories.filter(function (c) { return c.type === vType && !c.parent_id; }), vCatName) : null;
@@ -861,7 +866,12 @@
           return;
         }
         WfDb.insert("expense_records", toInsert[i])
-          .then(function () { results.push({ ok: true }); okRunning++; })
+          .then(function (res) {
+            // WfDb.insert resolves null (not reject) when there is no session —
+            // nothing was written, so this must count as a failure, not an "ok".
+            if (res == null) throw new Error("not saved — sign-in/session unavailable");
+            results.push({ ok: true }); okRunning++;
+          })
           .catch(function (e) { results.push({ ok: false, line: i + 2, err: (e && e.message) || String(e) }); failRunning++; })
           .then(function () {
             done++;
@@ -1190,7 +1200,12 @@
             note: (item.name || "") + (row.note ? " — " + row.note : "") + " [" + tag + "]",
             labels: [tag, item.id, dueIso]
           };
-          return WfDb.insert("expense_records", rec).then(function () {
+          return WfDb.insert("expense_records", rec).then(function (res) {
+            // A null result means the insert was a no-op (no session): the record
+            // was NOT written, so we must not mark the due date posted or advance
+            // the installment counter — otherwise this instalment is skipped
+            // forever. Leave the schedule where it is and retry on the next run.
+            if (res == null) return;
             posted[dueIso] = true;
             advance();
             return doOne(); // keep posting until caught up
@@ -1202,7 +1217,10 @@
 
     return chain.then(function () {
       if (changed) {
-        localStorage.setItem(key, JSON.stringify(raw));
+        // Guarded like every other setItem here: in private/blocked-storage mode
+        // this throws, and an unguarded throw would reject the chain and skip the
+        // cloud save + the overview refresh even though records were inserted.
+        try { localStorage.setItem(key, JSON.stringify(raw)); } catch (e) {}
         if (window.WfAuth && WfAuth.saveSettingsToCloud) {
           return WfAuth.saveSettingsToCloud().catch(function () {});
         }
