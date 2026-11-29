@@ -1111,6 +1111,8 @@
               <button type="button" class="rec-action-btn" id="rec-export-btn">Export</button>
               <button type="button" class="rec-action-btn rec-action-delete" id="rec-delete-btn">Delete</button>
               <span class="rec-actions-count" id="rec-count">0 records</span>
+              <span class="rec-actions-sep">|</span>
+              <span class="rec-actions-count">Net <strong id="rec-total"></strong></span>
             </div>
 
             <p class="muted small" id="rec-list-empty">No records yet — click <strong>+ Add record</strong> to log your first transaction.</p>
@@ -1791,11 +1793,34 @@
       // Cheap change detector: row counts plus the newest record's timestamp.
       // Avoids re-rendering (and re-drawing five charts) when the network returns
       // data identical to what we already painted from cache — the common case.
+      // Signature of the whole expense snapshot. It hashes CONTENT, not just row
+      // counts: an edit made on another device that keeps a record's id/date but
+      // changes its amount, category, note, payment method (or an account/category
+      // rename) must still change the signature. The old version keyed only on
+      // counts + the newest row's timestamp, so such an edit produced an identical
+      // signature — the refresh gate then skipped the re-render AND skipped
+      // rewriting the IndexedDB cache, leaving the stale value on screen and
+      // surviving reloads until an unrelated add/delete shifted a count.
       function expSignature(s) {
-        var newest = (s.records && s.records.length)
-          ? (s.records[0].txn_date || "") + "|" + (s.records[0].created_at || "") + "|" + (s.records[0].id || "")
-          : "";
-        return [s.accounts.length, s.categories.length, s.paymentMethods.length, s.records.length, newest].join("~");
+        // Cheap deterministic rolling hash over a list's content-bearing fields.
+        function hash(arr, pick) {
+          var h = 0;
+          for (var i = 0; i < arr.length; i++) {
+            var f = pick(arr[i]);
+            for (var j = 0; j < f.length; j++) { h = (h * 31 + f.charCodeAt(j)) | 0; }
+          }
+          return h;
+        }
+        var recs = s.records || [], accts = s.accounts || [], cats = s.categories || [], pms = s.paymentMethods || [];
+        var rh = hash(recs, function (r) {
+          return (r.id||"")+"|"+(r.amount||"")+"|"+(r.type||"")+"|"+(r.category_id||"")+"|"+
+                 (r.subcategory_id||"")+"|"+(r.payment_method_id||"")+"|"+(r.account_id||"")+"|"+
+                 (r.txn_date||"")+"|"+(r.note||"");
+        });
+        var ah = hash(accts, function (a) { return (a.id||"")+"|"+(a.name||"")+"|"+(a.type||"")+"|"+(a.opening_balance||""); });
+        var ch = hash(cats,  function (c) { return (c.id||"")+"|"+(c.name||"")+"|"+(c.parent_id||"")+"|"+(c.type||"")+"|"+(c.sort_order||""); });
+        var ph = hash(pms,  function (p) { return (p.id||"")+"|"+(p.name||""); });
+        return [accts.length, cats.length, pms.length, recs.length, rh, ah, ch, ph].join("~");
       }
 
       // Painting every expense panel is one long task: four Chart.js charts, the
@@ -2425,10 +2450,6 @@
 
         var transfer1 = budgetContrib1 + cc1 + overrunShare1;
         var transfer2 = budgetContrib2 + cc2 + overrunShare2;
-
-        // DEBUG — remove after diagnosis
-        console.group("Settlement debug");
-        console.groupEnd();
 
         var accounts = dashExpState.accounts || [];
         function acctName(id) {
@@ -3398,9 +3419,12 @@
         });
 
         if (countEl) countEl.textContent = "· " + rows.length + " record" + (rows.length === 1 ? "" : "s");
+        // Net cash for the filtered view: income in, expense out. Budget is a
+        // planning figure, not a cash movement, so it is excluded.
         var net = rows.reduce(function (s, r) {
-          if (r.type === "income") return s;
-          return r.type === "expense" ? s - Number(r.amount) : s + Number(r.amount);
+          if (r.type === "expense") return s - Number(r.amount);
+          if (r.type === "income")  return s + Number(r.amount);
+          return s;
         }, 0);
         if (totalEl) { totalEl.textContent = fmtMoney(net); totalEl.style.color = net < 0 ? "#EF4444" : "#10B981"; }
 
