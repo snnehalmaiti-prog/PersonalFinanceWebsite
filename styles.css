@@ -3891,6 +3891,15 @@ main.container, .settings-main { max-width: 100%; overflow-x: clip; }
 .avc-legend-value { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700; }
 .avc-legend-value.avc-portfolio-value { color: var(--emerald, #10B981); }
 .avc-legend-value.avc-index-value { color: #64748B; }
+/* The Account Value legend can carry three entries (Current Value, Invested,
+   Net of liabilities), each with a full rupee figure. On a half-width card that
+   is wider than the header, so with the base single-row rules the last entry
+   (Net of liabilities) overflowed off the right edge of the widget. Stack the
+   legend vertically instead: the entries sit one under another, right-aligned,
+   so Invested and Net of liabilities fall directly below Current Value and
+   nothing is clipped. */
+#portfolio-value-card .avc-header { flex-wrap: wrap; align-items: flex-start; }
+#portfolio-value-card .avc-legend { flex-direction: column; align-items: flex-end; gap: 4px; white-space: nowrap; }
 .avc-chart-wrap { position: relative; width: 100%; height: 340px; }
 .avc-verdict {
   display: flex; align-items: center; gap: 12px;
