@@ -11733,6 +11733,14 @@
     }
     if (canvas2) {
       canvas2.onmouseleave = function () { _pvcHoverIdx = -1; updatePvcReadout(); };
+      // Touch devices fire no mouseleave, so a tap would pin the hover readout to
+      // the tapped point forever. On a tablet that left the legend stuck on an
+      // early date — one before any liability began, where "Net of liabilities"
+      // is legitimately blank ("—") — so the net figure never reappeared the way
+      // it does on desktop. Restoring on touch end/cancel mirrors the mouse-out:
+      // the resting state returns to the latest point, where the net value shows.
+      // Assigned (not addEventListener) so re-renders replace rather than stack.
+      canvas2.ontouchend = canvas2.ontouchcancel = function () { _pvcHoverIdx = -1; updatePvcReadout(); };
     }
 
     // Zoom/pan bounds = the plotted data range so zoom-out can't reveal empty space.
