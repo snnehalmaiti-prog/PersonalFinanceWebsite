@@ -990,7 +990,6 @@
               <span class="acc-section-label" id="dash-exp-matrix-label">BREAKDOWN</span>
               <div style="display:flex; gap:6px;">
                 <select id="dash-exp-matrix-month" class="acc-pill-select" data-yp-mode="month"></select>
-                <select id="dash-exp-matrix-year" class="acc-pill-select"></select>
               </div>
             </div>
             <div class="acc-section-title" id="dash-exp-matrix-title">Spend by account &amp; payment method</div>
@@ -2138,56 +2137,40 @@
         var wrap = document.getElementById("dash-exp-matrix-wrap");
         var statusEl = document.getElementById("dash-exp-matrix-status");
         var monthSel = document.getElementById("dash-exp-matrix-month");
-        var yearSel = document.getElementById("dash-exp-matrix-year");
         if (!wrap) return;
 
         var now = new Date();
         var allRecords = dashExpState.records || [];
 
-        // Current selection: the month select's "YYYY-MM" value is the source of
-        // truth; the year select is a convenience jump that keeps the same month.
+        // The single month-grid picker carries a combined "YYYY-MM" value and is
+        // the only date control (the separate year selector was removed). Its
+        // options span every month that has a record — plus the current month —
+        // newest first, so the picker's own year navigation can reach any of
+        // them. This mirrors the Account Value chart's month picker (pvc-month).
+        var nowKey = now.getFullYear() + '-' + _expPad2(now.getMonth() + 1);
+        var monthSet = {}; monthSet[nowKey] = true;
+        allRecords.forEach(function (r) {
+          var d = new Date(r.txn_date || r.txn_at);
+          if (!isNaN(d.getTime())) monthSet[d.getFullYear() + '-' + _expPad2(d.getMonth() + 1)] = true;
+        });
+        var monthKeys = Object.keys(monthSet).sort().reverse(); // newest first
+
         var sel0 = _expMatrixYrMo();
-        var mo = sel0.mo;
-
-        // Populate year dropdown (always refresh list, preserve selection)
-        var years = {};
-        years[now.getFullYear()] = 1; // always include current year
-        allRecords.forEach(function(r) { years[new Date(r.txn_date || r.txn_at).getFullYear()] = 1; });
-        var yearList = Object.keys(years).map(Number).sort();
-        // The year control drives the year; fall back to the month value's year,
-        // then today, when the year select is not yet populated.
-        var yr = (yearSel && yearSel.value) ? Number(yearSel.value) : sel0.yr;
-        if (yearList.indexOf(yr) < 0) yr = yearList[yearList.length - 1];
-
-        if (yearSel) {
-          yearSel.innerHTML = yearList.map(function(y) {
-            return '<option value="' + y + '">' + y + '</option>';
-          }).join("");
-          yearSel.value = String(yr);
-          // A year change keeps the month; the month select below is rebuilt for
-          // the new year on the re-render, so just re-render.
-          yearSel.onchange = function() { renderExpSpendMatrix(); renderPaymentToJoint(); };
-          _expAttachPicker(yearSel);
+        var curKey = sel0.yr + '-' + _expPad2(sel0.mo + 1);
+        if (monthKeys.indexOf(curKey) < 0) {
+          curKey = (monthKeys.indexOf(nowKey) >= 0) ? nowKey : (monthKeys[0] || nowKey);
         }
-        // Month dropdown carries "YYYY-MM" for the selected year, so the month-grid
-        // picker can drive it. Rebuilt every render to track the chosen year.
         if (monthSel) {
-          monthSel.innerHTML = MONTH_NAMES.map(function(n, i) {
-            return '<option value="' + yr + '-' + _expPad2(i + 1) + '">' + n + '</option>';
+          monthSel.innerHTML = monthKeys.map(function (k) {
+            return '<option value="' + k + '">' + k + '</option>';
           }).join("");
-          monthSel.value = yr + '-' + _expPad2(mo + 1);
-          monthSel.onchange = function() {
-            // The month grid can also move the year; mirror it onto the year select.
-            var v = monthSel.value;
-            if (/^\d{4}-\d{2}$/.test(v) && yearSel) yearSel.value = v.slice(0, 4);
-            renderExpSpendMatrix(); renderPaymentToJoint();
-          };
+          monthSel.value = curKey;
+          monthSel.onchange = function() { renderExpSpendMatrix(); renderPaymentToJoint(); };
           _expAttachPicker(monthSel);
         }
 
-        // Re-read in case the selects clamped the values above.
-        var selNow = _expMatrixYrMo();
-        yr = selNow.yr; mo = selNow.mo;
+        var yr = Number(curKey.slice(0, 4));
+        var mo = Number(curKey.slice(5, 7)) - 1;
 
         var records = allRecords.filter(function (r) {
           if (r.type !== "expense") return false;
