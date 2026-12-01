@@ -119,7 +119,8 @@ const eq = (a, b, name) => ok(a === b, name, { got: a, want: b });
     const y = document.getElementById("dash-exp-matrix-year");
     const m = document.getElementById("dash-exp-matrix-month");
     if (y) { y.value = String(args.y); y.onchange && y.onchange(); }
-    if (m) { m.value = String(args.m); m.onchange && m.onchange(); }
+    // The month select now carries a combined "YYYY-MM" value (month-grid picker).
+    if (m) { m.value = args.y + "-" + String(args.m + 1).padStart(2, "0"); m.onchange && m.onchange(); }
   }, { y: Y, m: M });
   await p.waitForTimeout(1200);
 
