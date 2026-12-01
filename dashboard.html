@@ -2120,7 +2120,23 @@
       // it made on an earlier render. The native select stays the source of truth
       // (value + onchange), so existing handlers keep working.
       function _expAttachPicker(sel) {
-        if (sel && window.WfYearPicker) { try { window.WfYearPicker.attach(sel); } catch (e) {} }
+        if (!sel) return;
+        if (window.WfYearPicker) { try { window.WfYearPicker.attach(sel); } catch (e) {} return; }
+        // script.js defines WfYearPicker, and renderAllExpense renders the cards
+        // in requestAnimationFrame-separated steps. If that definition lands
+        // during a yield, an earlier card (Cash Flow) runs this before the picker
+        // exists while a later one (Variance) runs after — so one keeps a bare
+        // native <select> and the other gets the grid button. Retry until the
+        // picker is available so every card attaches regardless of the race.
+        if (sel.__wfYpPending) return;
+        sel.__wfYpPending = true;
+        var tries = 0;
+        var iv = setInterval(function () {
+          if (window.WfYearPicker) {
+            clearInterval(iv); sel.__wfYpPending = false;
+            try { window.WfYearPicker.attach(sel); } catch (e) {}
+          } else if (++tries > 50) { clearInterval(iv); sel.__wfYpPending = false; }
+        }, 100);
       }
       function _expPad2(n) { return (n < 10 ? "0" : "") + n; }
       // The Breakdown month select carries a combined "YYYY-MM" value so it can
